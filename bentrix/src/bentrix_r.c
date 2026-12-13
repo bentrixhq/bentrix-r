@@ -40,6 +40,8 @@ typedef int (*bx_advance_fn)(BxSession *s, const char *bench, int64_t to_ms, int
 typedef int (*bx_settle_fn)(BxSession *s, size_t max_frames);
 typedef int64_t (*bx_interval_ms_fn)(const char *label);
 typedef int (*bx_make_tape_fn)(const char *directory, char **workspace_out, char **store_out);
+typedef char *(*bx_link_open_fn)(const char *key, const char *host);
+typedef int (*bx_link_close_fn)(uint64_t id);
 
 static struct {
     int loaded;
@@ -55,6 +57,9 @@ static struct {
     bx_settle_fn settle;
     bx_interval_ms_fn interval_ms;
     bx_make_tape_fn make_tape;
+    /* An engine older than keys for another computer holds neither: bxr_link_open says so. */
+    bx_link_open_fn link_open;
+    bx_link_close_fn link_close;
 } bx;
 
 #ifdef _WIN32
@@ -104,6 +109,8 @@ SEXP bxr_load(SEXP file) {
     BX_FIND(interval_ms, "bx_interval_ms");
     BX_FIND(make_tape, "bx_make_tape");
 #undef BX_FIND
+    *(void **)(&bx.link_open) = symbol(h, "bx_link_open");
+    *(void **)(&bx.link_close) = symbol(h, "bx_link_close");
     /* **The engine's interface this package speaks** (bx_abi): a library of
      * another one is refused here, before bx_open, in a sentence naming both; one from before bx_abi (0.1.382) is 1. */
     {
@@ -222,6 +229,19 @@ SEXP bxr_make_tape(SEXP directory) {
     return out;
 }
 
+/* The loopback door of an agent on another computer: the library's JSON ({id, url, token}) for a key (bxr_...), through BENTRIX_AGENT_HOST when it is set, else the relay. */
+SEXP bxr_link_open(SEXP key) {
+    engine();
+    if (!bx.link_open) error("Bentrix's engine library does not hold keys for another computer: update Bentrix");
+    return take(bx.link_open(str(key), NULL));
+}
+
+SEXP bxr_link_close(SEXP id) {
+    engine();
+    if (bx.link_close) bx.link_close((uint64_t)asReal(id));
+    return R_NilValue;
+}
+
 static const R_CallMethodDef calls[] = {
     {"bxr_load", (DL_FUNC)&bxr_load, 1},
     {"bxr_open", (DL_FUNC)&bxr_open, 2},
@@ -234,6 +254,8 @@ static const R_CallMethodDef calls[] = {
     {"bxr_version", (DL_FUNC)&bxr_version, 0},
     {"bxr_interval_ms", (DL_FUNC)&bxr_interval_ms, 1},
     {"bxr_make_tape", (DL_FUNC)&bxr_make_tape, 1},
+    {"bxr_link_open", (DL_FUNC)&bxr_link_open, 1},
+    {"bxr_link_close", (DL_FUNC)&bxr_link_close, 1},
     {NULL, NULL, 0}};
 
 void R_init_bentrix(DllInfo *dll) {

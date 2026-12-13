@@ -12,7 +12,7 @@ check <- function(held, what) if (!isTRUE(held)) {
   quit(status = 1)
 }
 
-b <- connect("r-walk")
+b <- bx_connect("r-walk")
 state <- b$workspace$get_state()
 bench <- state$laboratories[[1]]$benches[[1]]$uri
 p <- strsplit(sub("^bentrix://", "", bench), "/", fixed = TRUE)[[1]]

@@ -15,7 +15,7 @@ check <- function(held, what) if (!isTRUE(held)) {
 
 # One walk, either door: the engine in this process over a practice folder, or the running Bentrix.
 practice <- Sys.getenv("BENTRIX_PRACTICE")
-b <- if (nzchar(practice)) NULL else connect("r-bench")
+b <- if (nzchar(practice)) NULL else bx_connect("r-bench")
 bench <- if (is.null(b)) bx_bench(bx_door(bx_local(file.path(practice, "ws"), file.path(practice, "store")))) else bx_bench(b)
 check(identical(bench$markets(), "XAUUSD"), paste("the markets:", paste(bench$markets(), collapse = ",")))
 refused <- bench$buy(0.001)
@@ -26,7 +26,7 @@ check(!is.null(first) && first$time > 0 && first$close > 0, "the first step")
 walk_group <- bench$group("walk")
 check(is.numeric(walk_group) && walk_group == 1, "a group's number")
 closed <- bench$bars(interval = "H1", limit = 5L)
-check(is.null(names(closed)) && length(closed) == 1 && closed[[1]][[1]] == first$time, "the closed candles")
+check(is.data.frame(closed) && nrow(closed) == 1 && closed$time[[1]] == first$time, "the closed candles")
 q <- bench$quote()
 check(!is.null(q) && q$ask > q$bid, "the quote")
 sl <- round(q$ask - 30.0)
@@ -34,28 +34,41 @@ tp <- round(q$ask + 30.0)
 check(bench$buy(0.1, sl = sl, tp = tp)$ok, "the buy")
 bench$step(interval = "H1")
 ps <- bench$positions()
-check(length(ps) == 1, "the positions")
-p <- ps[[1]]
+check(is.data.frame(ps) && nrow(ps) == 1, "the positions")
+p <- ps[1, ]
 check(identical(p$side, "buy") && p$volume == 0.1 && p$sl == sl && p$tp == tp, "the position")
 check(bench$modify(p, sl = sl + 5.0)$ok, "the modify")
-moved <- bench$positions()[[1]]
+moved <- bench$positions()[1, ]
 check(moved$sl == sl + 5.0 && moved$tp == tp, "only what was named changes")
 check(bench$close(moved, lots = 0.04)$ok, "the part closed")
 bench$step(interval = "H1")
-rest <- bench$positions()[[1]]
+rest <- bench$positions()[1, ]
 check(rest$volume == 0.06, "the rest")
 check(bench$close_all()$ok, "close_all")
 bench$step(interval = "H1")
-check(length(bench$positions()) == 0, "a position stayed")
+check(nrow(bench$positions()) == 0, "a position stayed")
+# A resting order, read typed, then cancelled: the book is empty again.
+check(bench$pending("buy_limit", round(q$bid - 20), 0.1)$ok, "the pending order")
+resting <- bench$orders()
+check(is.data.frame(resting) && nrow(resting) == 1 && identical(resting$kind, "buy_limit") && resting$volume == 0.1 && resting$price == round(q$bid - 20) && resting$ticket > 0, "the resting order")
+check(bench$cancel(resting)$ok && nrow(bench$orders()) == 0, "the order cancelled")
 nothing_open <- bench$close_all()
 check(nothing_open$ok && identical(as.numeric(nothing_open$raw$closed), 0), "close_all with nothing open")
 account <- bench$account()
 check(account$equity == account$balance && account$balance != 10000.0, "the account")
 deals <- bench$deals()
-entries <- vapply(deals, function(d) d$entry, "")
+# Every record kind read typed: no field the walk's own state fills is NA (an absent value reads NA, never 0).
+filled <- function(x) !anyNA(x)
+check(filled(unlist(account[c("balance", "equity", "margin", "free_margin")])), "the account's numbers")
+check(nrow(deals) > 0 && filled(deals[c("ticket", "order", "position", "price", "volume", "time_ms", "profit", "commission", "swap", "symbol", "side", "entry")]), "the deals' fields")
+events <- bench$events()
+check(nrow(events) > 0 && filled(events[c("seq", "type", "time_ms")]), "the events' fields")
+check(filled(p[c("ticket", "symbol", "side", "volume", "price_open", "price_current", "opened_ms", "commission", "swap", "profit")]), "the position's fields")
+check(filled(unlist(q[c("symbol", "bid", "ask", "digits", "at_ms")])) && filled(unlist(first[c("time", "open", "high", "low", "close", "volume")])), "the quote's and the candle's fields")
+entries <- deals$entry
 check(sum(entries == "in") == 1 && sum(entries == "out") == 2, paste("the deals:", paste(entries, collapse = ",")))
 kept <- bench$keep("kept")
-check(length(kept$positions()) == 0, "the kept workbench reads")
+check(nrow(kept$positions()) == 0, "the kept workbench reads")
 # Past the days' end, advance stands at their last moment, by either door.
 walk_end <- bench$advance(4102444800000)
 check(is.numeric(walk_end) && walk_end > 0 && walk_end < 4102444800000, paste("the days' end:", walk_end))
@@ -70,8 +83,8 @@ seen <- list(
   refused = list(refused$outcome, refused$kind, refused$reason),
   first = first,
   group = walk_group,
-  bars = list(closed[[1]][[1]]),
-  deals = lapply(deals, function(d) list(d$entry, d$side, d$volume)),
+  bars = list(closed$time[[1]]),
+  deals = lapply(seq_len(nrow(deals)), function(i) list(deals$entry[[i]], deals$side[[i]], deals$volume[[i]])),
   balance = account$balance,
   end = walk_end
 )

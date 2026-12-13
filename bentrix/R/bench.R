@@ -13,7 +13,14 @@ bx_answer <- function(raw) {
   ), class = "bx_answer")
 }
 
-.bx_ticket <- function(t) if (is.list(t) && !is.null(t$ticket)) t$ticket else t
+# A ticket, or a position or an order standing in for it: one row of positions() or orders(), or one of their lists.
+.bx_ticket <- function(t) {
+  if (is.data.frame(t)) {
+    if (nrow(t) != 1L) .bx_fail("bentrix_error", sprintf("a ticket is wanted: one row of positions() or orders(), not %d", nrow(t)))
+    return(t$ticket[[1]])
+  }
+  if (is.list(t) && !is.null(t$ticket)) t$ticket else t
+}
 
 .bx_quote <- function(page, symbol) {
   for (q in page$items) if (identical(q$symbol, symbol)) return(q)
@@ -229,7 +236,7 @@ bx_answer <- function(raw) {
   }
 
   # The last closed candles of interval, oldest first.
-  self$bars <- function(interval = "M1", limit = 100L, symbol = NULL) {
+  self$bars <- function(interval = "M1", limit = 100L, symbol = NULL, as = "data.frame") {
     mount()
     a <- list(bench = self$uri)
     a[["timeframe"]] <- interval
@@ -237,7 +244,7 @@ bx_answer <- function(raw) {
     a[["symbol"]] <- resolve_symbol(symbol)
     page <- client$call("bars_get", a)
     rows <- page$bars
-    if (isTRUE(page$last_forming) && length(rows)) rows[-length(rows)] else rows
+    .bx_rec_frame_rows(if (isTRUE(page$last_forming) && length(rows)) rows[-length(rows)] else rows, "Candle", as)
   }
 
   # The book: positions, orders and the account.
@@ -247,33 +254,33 @@ bx_answer <- function(raw) {
   }
 
   # The open positions.
-  self$positions <- function() {
+  self$positions <- function(as = "data.frame") {
     mount()
-    read("book")$positions
+    .bx_rec_frame(read("book")$positions, "Position", as)
   }
 
   # The resting orders.
-  self$orders <- function() {
+  self$orders <- function(as = "data.frame") {
     mount()
-    read("book")$orders
+    .bx_rec_frame(read("book")$orders, "Order", as)
   }
 
   # The account: balance, equity, margin, free margin, currency.
   self$account <- function() {
     mount()
-    read("account")
+    .bx_rec_one(read("account"), "Account")
   }
 
   # Every deal, oldest first.
-  self$deals <- function() {
+  self$deals <- function(as = "data.frame") {
     mount()
-    stream("deals")
+    .bx_rec_frame(stream("deals"), "Deal", as)
   }
 
   # The venue's event log, oldest first.
-  self$events <- function() {
+  self$events <- function(as = "data.frame") {
     mount()
-    stream("events")
+    .bx_rec_frame(stream("events"), "Event", as)
   }
 
   # Every order the workbench was sent, oldest first: what it became and when.
@@ -285,7 +292,7 @@ bx_answer <- function(raw) {
   # The market's bid and ask at the clock, or none.
   self$quote <- function(symbol = NULL) {
     mount()
-    .bx_quote(read("quotes"), resolve_symbol(symbol))
+    .bx_rec_one_or_null(.bx_quote(read("quotes"), resolve_symbol(symbol)), "Quote")
   }
 
   # A market's facts as numbers: digits, point, contract, volumes, stops level, swaps, sessions.
@@ -317,7 +324,7 @@ bx_answer <- function(raw) {
   # To the next close of interval: the closed candle and where the clock stands, or none where it moves no further.
   self$step <- function(interval = "M1", symbol = NULL) {
     mount()
-    step_(interval, resolve_symbol(symbol))
+    .bx_rec_one_or_null(step_(interval, resolve_symbol(symbol)), "Candle")
   }
 
   # Forward to a moment, at most the days' last; where the clock stands.
@@ -374,10 +381,15 @@ bx_answer <- function(raw) {
     .bx_bench_of(client, made$uri, made$name, raise_refusals)
   }
 
+  class(self) <- "bentrix_bench"
   self
 }
 
 # A workbench: the one named (its name or its address), else the selected one, else the first.
+#
+# Its list answers (positions, orders, deals, events and the closed candles of bars) are data frames with one column per field - numbers as numeric, text and words as character - and
+# those columns when there is no row; its single answers (account, quote, a step's candle) are named lists of the same fields. A value the engine did not answer is NA. A position or an
+# order stands in for its ticket: pass one row of the data frame, as in modify(positions[1, ], sl = 2300).
 bx_bench <- function(client, name = NULL, raise_refusals = FALSE) {
   state <- client$call("get_state")
   every <- list()

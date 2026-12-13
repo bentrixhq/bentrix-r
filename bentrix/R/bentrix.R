@@ -63,6 +63,21 @@
 
 .parse <- function(text) jsonlite::fromJSON(text, simplifyVector = FALSE)
 
+# The doors of the agent links this process holds, closed when the process ends.
+.bx_links <- new.env(parent = emptyenv())
+
+# The loopback door of a key for another computer (`bxr_...`): list(url, token), made by the engine library (`bx_link_open`) - the link is dialled at the first request, through
+# BENTRIX_AGENT_HOST when it is set, else the relay.
+.bx_link_open <- function(key) {
+  .bx_engine()
+  said <- .parse(.Call(bxr_link_open, enc2utf8(key)))
+  if (length(ls(.bx_links)) == 0L) {
+    reg.finalizer(.bx_links, function(e) for (id in ls(e)) .Call(bxr_link_close, as.numeric(id)), onexit = TRUE)
+  }
+  assign(as.character(said$id), TRUE, envir = .bx_links)
+  list(url = said$url, token = said$token)
+}
+
 #' Open a workspace (yours when NULL) and its recordings (yours when NULL).
 #' @export
 bx_local <- function(workspace = NULL, store = NULL) {

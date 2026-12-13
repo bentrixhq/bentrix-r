@@ -6,7 +6,13 @@
 #
 # Mutation (2026-11-11), red: bx_in_range not comparing - a 1.3 for a 0..1 output was sent.
 here <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]))
-source(file.path(here, "..", "R", "output.R"))
+# From the source tree (Rscript) the files are sourced; under R CMD check (no --file) the installed package's own functions, internals included, are used.
+.bx_use <- function(...) {
+  files <- file.path(here, "..", "R", c(...))
+  if (all(file.exists(files))) for (f in files) source(f)
+  else { ns <- asNamespace("bentrix"); for (n in ls(ns, all.names = TRUE)) assign(n, get(n, envir = ns), envir = globalenv()) }
+}
+.bx_use("output.R")
 
 failed <- 0
 check <- function(ok, what) if (!isTRUE(ok)) { cat("FAIL:", what, "\n"); failed <<- failed + 1 }

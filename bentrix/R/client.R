@@ -4,7 +4,7 @@
 # the client's identity and its (empty) capabilities in _meta - the same wire as the Python client's
 # _runtime.py and the JavaScript client's client.js, field for field.
 #
-# connect() finds the running application through endpoint.json in Bentrix's agents folder, pairs with
+# bx_connect() finds the running application through endpoint.json in Bentrix's agents folder, pairs with
 # it through local.secret under a name of this process, and connects with the token it gets.
 
 .bx_protocol <- "2026-07-28"
@@ -174,10 +174,10 @@
 #' A client of one Bentrix endpoint: every capability of its catalogue under b$<domain>, and call,
 #' call_job, read_resource, read_pages, wait_for and verify_catalogue beside them.
 #' @export
-bentrix_client <- function(url, token, timeout = 60) {
+bx_client <- function(url, token, timeout = 60) {
   self <- new.env(parent = emptyenv())
   self$url <- url
-  self$catalogue_version <- CATALOGUE_VERSION
+  self$catalogue_version <- bx_catalogue_version
   id <- 0
 
   # One request, sent again while Bentrix answers busy (.bx_busy): it ran nothing.
@@ -292,8 +292,8 @@ bentrix_client <- function(url, token, timeout = 60) {
       if (length(p) != 3 || any(!grepl("^[0-9]+$", p))) .bx_fail("bentrix_incompatible_catalogue", paste0(v, " is not a version major.minor.patch"))
       as.integer(p[1])
     }
-    if (major(server) != major(CATALOGUE_VERSION)) {
-      .bx_fail("bentrix_incompatible_catalogue", sprintf("this SDK was generated from catalogue %s; the server's is %s", CATALOGUE_VERSION, server))
+    if (major(server) != major(bx_catalogue_version)) {
+      .bx_fail("bentrix_incompatible_catalogue", sprintf("this SDK was generated from catalogue %s; the server's is %s", bx_catalogue_version, server))
     }
     server
   }
@@ -307,12 +307,27 @@ bentrix_client <- function(url, token, timeout = 60) {
 #' The folder Bentrix writes its endpoint and secret into - user_dir(Data, "agents"), as the
 #' application has it.
 #' @export
-agents_dir <- function() {
+bx_agents_dir <- function() {
   lad <- Sys.getenv("LOCALAPPDATA")
   if (nzchar(lad)) return(file.path(lad, "BENTRIX", "agents"))
   home <- Sys.getenv("HOME")
   if (nzchar(home)) return(file.path(home, ".local", "share", "bentrix", "agents"))
   "bentrix-agents"
+}
+
+#' The agents folder of the running application: the folder its pointer names, else agents_dir(). A signed-in
+#' Bentrix keeps endpoint.json and local.secret in the account's own folder and writes agents-folder.json
+#' {folder, pid} (no secret) at the well-known folder; the pointer is followed only while its process lives and
+#' the folder holds an endpoint file.
+#' @export
+bx_current_agents_dir <- function(well_known = bx_agents_dir()) {
+  doc <- tryCatch(jsonlite::fromJSON(file.path(well_known, "agents-folder.json"), simplifyVector = FALSE), error = function(e) NULL, warning = function(w) NULL)
+  if (is.list(doc) && is.character(doc$folder) && length(doc$folder) == 1L && nzchar(doc$folder) && is.numeric(doc$pid) &&
+      file.exists(file.path(doc$folder, "endpoint.json")) &&
+      (.Platform$OS.type != "unix" || isTRUE(tools::pskill(doc$pid, 0L)))) {
+    return(doc$folder)
+  }
+  well_known
 }
 
 .bx_read_endpoint <- function(folder) {
@@ -338,7 +353,7 @@ agents_dir <- function() {
 
 #' The name this process pairs under: BENTRIX_AGENT_NAME, else the script's name.
 #' @export
-default_name <- function() {
+bx_default_name <- function() {
   env <- trimws(Sys.getenv("BENTRIX_AGENT_NAME"))
   if (nzchar(env)) return(env)
   file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
@@ -347,7 +362,7 @@ default_name <- function() {
 
 #' Present the secret to url/pair and answer the token. The secret travels in this one body.
 #' @export
-pair <- function(url, secret, name) {
+bx_pair <- function(url, secret, name) {
   body <- .bx_json(list(secret = secret, client = list(name = name)))
   r <- .bx_post(paste0(sub("/$", "", url), "/pair"), body, c(`Content-Type` = "application/json"), 60)
   doc <- tryCatch(.bx_parse(r$text), error = function(e) list())
@@ -360,10 +375,88 @@ pair <- function(url, secret, name) {
   doc$token
 }
 
+#' The key to present, if there is one: key, else BENTRIX_AGENT_KEY. A key is the bearer itself: nothing is paired and local.secret is not read.
+#' @noRd
+.bx_key_of <- function(key = NULL) {
+  k <- trimws(if (is.null(key)) Sys.getenv("BENTRIX_AGENT_KEY", "") else key)
+  if (nzchar(k)) k else NULL
+}
+
 #' Find the running application, pair under name and connect: a bentrix_client.
+#' With a key made on this computer (agent_key, or BENTRIX_AGENT_KEY) the key is the bearer and nothing is paired. A key for another computer (bxr_...) is carried over a sealed link by the engine library (BENTRIX_AGENT_HOST, else the relay).
+#' @export
+bx_connect <- function(name = NULL, agents_folder = NULL, agent_key = NULL) {
+  presented <- .bx_key_of(agent_key)
+  # A key for another computer is carried over a sealed link by the engine library, and the client is made to that link's loopback door.
+  if (!is.null(presented) && startsWith(presented, "bxr_")) {
+    door <- .bx_link_open(presented)
+    return(bx_client(door$url, door$token))
+  }
+  folder <- if (is.null(agents_folder)) bx_current_agents_dir() else agents_folder
+  url <- .bx_read_endpoint(folder)
+  if (!is.null(presented)) return(bx_client(url, presented))
+  token <- bx_pair(url, .bx_read_secret(folder), if (is.null(name)) bx_default_name() else name)
+  bx_client(url, token)
+}
+
+#' A bentrix_client, printed as what it is: its address and the catalogue it was generated from.
+#' @param x A bentrix_client.
+#' @param ... Not used.
+#' @export
+print.bentrix_client <- function(x, ...) {
+  cat(sprintf("<bentrix client %s, catalogue %s>\n", x$url, x$catalogue_version))
+  invisible(x)
+}
+
+#' A workbench, printed as what it is: its name and its address.
+#' @param x A workbench made by bx_bench.
+#' @param ... Not used.
+#' @export
+print.bentrix_bench <- function(x, ...) {
+  cat(sprintf("<bentrix workbench \"%s\" %s>\n", if (is.null(x$name)) "" else x$name, x$uri))
+  invisible(x)
+}
+
+# ---- the old spellings, one MINOR: each warns (.Deprecated) and answers what its bx_ name does ----------------
+
+#' Deprecated: use bx_connect().
 #' @export
 connect <- function(name = NULL, agents_folder = NULL) {
-  folder <- if (is.null(agents_folder)) agents_dir() else agents_folder
-  url <- .bx_read_endpoint(folder)
-  bentrix_client(url, pair(url, .bx_read_secret(folder), if (is.null(name)) default_name() else name))
+  .Deprecated("bx_connect")
+  bx_connect(name, agents_folder)
+}
+
+#' Deprecated: use bx_pair().
+#' @export
+pair <- function(url, secret, name) {
+  .Deprecated("bx_pair")
+  bx_pair(url, secret, name)
+}
+
+#' Deprecated: use bx_agents_dir().
+#' @export
+agents_dir <- function() {
+  .Deprecated("bx_agents_dir")
+  bx_agents_dir()
+}
+
+#' Deprecated: use bx_current_agents_dir().
+#' @export
+current_agents_dir <- function(well_known = bx_agents_dir()) {
+  .Deprecated("bx_current_agents_dir")
+  bx_current_agents_dir(well_known)
+}
+
+#' Deprecated: use bx_default_name().
+#' @export
+default_name <- function() {
+  .Deprecated("bx_default_name")
+  bx_default_name()
+}
+
+#' Deprecated: use bx_client().
+#' @export
+bentrix_client <- function(url, token, timeout = 60) {
+  .Deprecated("bx_client")
+  bx_client(url, token, timeout)
 }
