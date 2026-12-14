@@ -1,7 +1,7 @@
 Package: bentrix
 Type: Package
 Title: Bentrix for R: Its MCP Client, and Its Engine in Your Own Session
-Version: 0.3.1130
+Version: 0.3.1152
 Description: Every capability of a running Bentrix, over its Model Context Protocol endpoint: the
     client finds the application, pairs with it and calls its tools, generated from Bentrix's
     capability catalogue. And Bentrix's engine in your own R session through its C ABI: the venue,
