@@ -56,7 +56,9 @@
   paste0("\"", s, "\"")
 }
 
+# (A number that is missing - NA, NaN: an average's first values - is refused, never written null: an order whose stop came out NA went out with none.)
 .bx_scalar_json <- function(x) {
+  if (is.numeric(x) && is.na(x)) .bx_num(x)
   if (is.na(x)) return("null")
   if (is.logical(x)) return(if (x) "true" else "false")
   if (is.integer(x)) return(as.character(x))
@@ -147,6 +149,9 @@
   h <- curl::new_handle()
   curl::handle_setopt(h, post = TRUE, postfields = body, timeout = timeout)
   curl::handle_setheaders(h, .list = headers)
+  # An address of this computer is dialled directly: libcurl takes a proxy from the environment and asks it for 127.0.0.1 too,
+  # so the token - and the pairing's secret - went to the proxy.
+  if (grepl("^https?://(127(\\.[0-9]+){3}|localhost|\\[::1\\])([:/]|$)", url)) curl::handle_setopt(h, noproxy = "*")
   r <- curl::curl_fetch_memory(url, handle = h)
   text <- rawToChar(r$content)
   Encoding(text) <- "UTF-8"

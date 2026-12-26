@@ -8,6 +8,6 @@ Each answers what \code{jsonlite::fromJSON(simplifyVector = FALSE)} reads: lists
 }
 \section{Tools}{
 \describe{
-\item{\code{log(after = NULL, timeout_ms = 30000)}}{Each alert that fires or expires, oldest first, as the Alerts panel's log lists it: the alert's id, the instant on its feed's clock, its market and its sentence; at most 1000 a page, never parting rows of one instant. next is the newest instant read (UTC ms). Scope: read. Since: 1.0.0.}
+\item{\code{log(after = NULL, timeout_ms = 30000)}}{Each alert that fires or expires, oldest first, as the Alerts panel's log writes it: the alert's id, the instant on its feed's clock, its market and its sentence; at most 1000 a page. next is the number of the last row read. Scope: read. Since: 1.0.0.}
 }
 }
